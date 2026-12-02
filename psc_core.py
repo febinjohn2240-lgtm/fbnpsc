@@ -54,8 +54,26 @@ _EXAM_RULES = {
 }
 
 
+DEFAULT_FALLBACK_MODEL = "gemini-2.5-flash-lite"
+
+_TRANSIENT_MARKERS = (
+    "503", "unavailable", "429", "resource_exhausted", "overloaded",
+    "high demand", "timeout", "timed out", "deadline", "internal", "500",
+)
+
+
+def is_transient(message: str) -> bool:
+    """True for temporary server-side problems (busy, rate limited, timeouts)."""
+    lowered = (message or "").lower()
+    return any(m in lowered for m in _TRANSIENT_MARKERS)
+
+
 class GeminiError(Exception):
     """Raised with a user-friendly message when question generation fails."""
+
+    def __init__(self, message: str, transient: bool = False):
+        super().__init__(message)
+        self.transient = transient
 
 
 # ---------- parsing / validation ----------
@@ -194,7 +212,10 @@ Return valid JSON only (no markdown) in exactly this shape:
 
 
 # ---------- Gemini ----------
-def call_gemini(api_key: str, model: str, prompt: str, retries: int = 2) -> Any:
+_BACKOFF_SECONDS = (2, 5, 10)
+
+
+def call_gemini(api_key: str, model: str, prompt: str, retries: int = 3) -> Any:
     """Call Gemini and return parsed JSON. Raises GeminiError on failure."""
     try:
         from google import genai
@@ -226,8 +247,19 @@ def call_gemini(api_key: str, model: str, prompt: str, retries: int = 2) -> Any:
             if any(s in lowered for s in ("api key", "permission", "not found", "invalid argument")):
                 break  # retrying will not help
         if attempt < retries:
-            time.sleep(1.5 * (attempt + 1))
-    raise GeminiError(last_error)
+            time.sleep(_BACKOFF_SECONDS[min(attempt, len(_BACKOFF_SECONDS) - 1)])
+    raise GeminiError(last_error, transient=is_transient(last_error))
+
+
+def _call_with_fallback(api_key: str, model: str, fallback_model: str, prompt: str) -> Any:
+    """Try the main model; if Google says it is busy, try the backup model once."""
+    try:
+        return call_gemini(api_key, model, prompt)
+    except GeminiError as exc:
+        backup = (fallback_model or "").strip()
+        if exc.transient and backup and backup != model:
+            return call_gemini(api_key, backup, prompt)
+        raise
 
 
 BATCH_SIZE = 10
@@ -254,6 +286,7 @@ def generate_questions(
     avoid: Iterable[str] = (),
     topic: str = "",
     on_progress=None,
+    fallback_model: str = "",
 ) -> list[dict]:
     """Generate up to n validated questions, in batches, without duplicates.
 
@@ -273,7 +306,7 @@ def generate_questions(
         want = min(BATCH_SIZE, n - len(collected))
         prompt = build_prompt(exam, subject, want, difficulty, language, related, avoid_list, topic)
         try:
-            payload = call_gemini(api_key, model, prompt)
+            payload = _call_with_fallback(api_key, model, fallback_model, prompt)
         except GeminiError:
             if collected:
                 break  # keep what we already have
