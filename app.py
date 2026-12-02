@@ -12,7 +12,9 @@ from google.genai import types
 
 APP_TITLE = "mypsc"
 APP_VERSION = "v4.0"
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+model = genai.GenerativeModel("gemini-3.5-flash-lite")
+
 
 
 st.set_page_config(page_title="My PSC", page_icon="📘", layout="centered", initial_sidebar_state="collapsed")
