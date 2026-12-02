@@ -80,7 +80,12 @@ with st.sidebar:
         help="Get a free key at aistudio.google.com. Never commit it to GitHub.",
     )
     model = st.text_input("Gemini model", value=setting("GEMINI_MODEL", core.DEFAULT_MODEL))
-    st.caption("If you get a 'model not found' error, change the model name above.")
+    fallback_model = st.text_input(
+        "Backup model",
+        value=setting("GEMINI_FALLBACK_MODEL", core.DEFAULT_FALLBACK_MODEL),
+        help="Used automatically when the main model is busy (503 / rate limit). Leave empty to disable.",
+    )
+    st.caption("If you get a 'model not found' error, change the model names above.")
 api_key = typed_key.strip() or secret_key
 
 
@@ -209,13 +214,22 @@ def render_setup():
                 related=related,
                 avoid=avoid,
                 topic=topic,
+                fallback_model=fallback_model,
                 on_progress=lambda done, total: bar.progress(
                     min(done / total, 1.0), text=f"Prepared {done} of {total} questions…"
                 ),
             )
         except core.GeminiError as exc:
             bar.empty()
-            st.error(f"Could not generate questions: {exc}")
+            if exc.transient:
+                st.error(
+                    "Google's Gemini servers are busy right now (temporary). The app already retried and "
+                    "tried the backup model. Please wait a minute and press Generate again."
+                )
+                with st.expander("Technical details"):
+                    st.code(str(exc))
+            else:
+                st.error(f"Could not generate questions: {exc}")
             return
         bar.empty()
         if not questions:
