@@ -164,35 +164,60 @@ def show_explanations(q: dict, expanded_notes: bool):
 
 # ---------- PRACTICE PAGE ----------
 def render_setup():
+    mode = st.radio("Practice by", ["Subject", "Search a topic / person"], horizontal=True)
     exam = st.selectbox("Exam", core.EXAMS)
-    subject = st.selectbox("Subject", core.SUBJECTS)
+
+    topic = ""
+    if mode == "Subject":
+        subject = st.selectbox("Subject", core.SUBJECTS)
+    else:
+        topic = core.clean_topic(
+            st.text_input(
+                "Topic or person",
+                placeholder="e.g. Sree Narayana Guru, Vaikom Satyagraha, Periyar River, Article 21",
+                help="Every question will be about this topic.",
+            )
+        )
+        subject = f"Search: {topic}" if topic else "Search"
+
     col1, col2 = st.columns(2)
     difficulty = col1.selectbox("Difficulty", core.DIFFICULTIES, index=1)
     language = col2.selectbox("Language", core.LANGUAGES)
-    count = st.select_slider("Number of questions", options=[1, 5, 10, 15, 20], value=10)
+    count = st.select_slider("Number of questions", options=[5, 10, 25, 50], value=10)
     related = st.toggle("Show related questions after answering", value=True)
+    if count >= 25:
+        st.caption("Large sets are made in batches of 10, so this can take a minute or two.")
 
     if st.button("Generate questions", type="primary"):
         if not api_key:
             st.error("Add your Gemini API key in the sidebar (top-left arrow) or in Streamlit secrets.")
             return
+        if mode != "Subject" and not topic:
+            st.error("Type a topic or person to search for.")
+            return
         avoid = [h["question"] for h in st.session_state.history[-15:]]
+        bar = st.progress(0.0, text="Preparing questions…")
         try:
-            with st.spinner("Preparing questions…"):
-                questions = core.generate_questions(
-                    api_key=api_key,
-                    model=model.strip() or core.DEFAULT_MODEL,
-                    exam=exam,
-                    subject=subject,
-                    n=count,
-                    difficulty=difficulty,
-                    language=language,
-                    related=related,
-                    avoid=avoid,
-                )
+            questions = core.generate_questions(
+                api_key=api_key,
+                model=model.strip() or core.DEFAULT_MODEL,
+                exam=exam,
+                subject=subject,
+                n=count,
+                difficulty=difficulty,
+                language=language,
+                related=related,
+                avoid=avoid,
+                topic=topic,
+                on_progress=lambda done, total: bar.progress(
+                    min(done / total, 1.0), text=f"Prepared {done} of {total} questions…"
+                ),
+            )
         except core.GeminiError as exc:
+            bar.empty()
             st.error(f"Could not generate questions: {exc}")
             return
+        bar.empty()
         if not questions:
             st.warning("No valid questions came back. Please try again.")
             return
@@ -206,7 +231,7 @@ def render_question(quiz: dict):
     result = quiz["results"].get(pos)
 
     if quiz["short"] and pos == 0:
-        st.caption(f"Note: {quiz['short']} question(s) were dropped because they were malformed.")
+        st.caption(f"Note: only {len(questions)} questions could be generated this time ({quiz['short']} fewer than requested).")
     st.progress(pos / len(questions), text=f"Question {pos + 1} of {len(questions)}")
     st.markdown(f"### {q['question']}")
 
