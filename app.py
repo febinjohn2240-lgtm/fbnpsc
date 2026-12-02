@@ -1,7 +1,19 @@
+
+import os
+import shutil
+import subprocess
+import time
+from datetime import datetime
+
 import streamlit as st
-import time, json, random
 from google import genai
 from google.genai import types
+from openai import OpenAI
+
+APP_TITLE = "mypsc"
+APP_VERSION = "v4.0"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+
 
 st.set_page_config(page_title="My PSC", page_icon="📘", layout="centered", initial_sidebar_state="collapsed")
 
