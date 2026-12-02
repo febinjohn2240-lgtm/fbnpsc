@@ -98,14 +98,16 @@ def start_quiz(questions, exam, subject, related, source="ai", short=0):
         "short": short,
         "q_start": time.time(),
     }
-    st.session_state.page = "Practice"
 
 
 def start_mistake_review():
+    # Runs as a button callback (before widgets are drawn), so changing the
+    # "page" widget key here is allowed.
     pool = st.session_state.mistakes
     if pool:
         picked = random.sample(pool, min(10, len(pool)))
         start_quiz(picked, "Mistakes revision", "Mistakes", related=False, source="mistakes")
+        st.session_state.page = "Practice"
 
 
 def remove_by_question(items: list, text: str):
