@@ -1,112 +1,96 @@
-                f"· Total time: {total_seconds} seconds"
-            )
-            if st.button("New set"):
-                st.session_state.current = None
-                st.session_state.feedback = None
-                st.session_state.question_started = None
-                st.rerun()
+import json
+import os
+import time
+
+import streamlit as st
+from google import genai
+from google.genai import types
 
 
-# ==================== PREVIOUS-YEAR PAPER TAB ====================
-with tab2:
-    st.subheader("Previous-year question paper")
-    st.write(
-        "നിങ്ങൾക്കുള്ള PSC previous-year paper PDF അല്ലെങ്കിൽ TXT ആയി upload ചെയ്യുക. "
-        "വിശകലനം upload ചെയ്ത പേപ്പറിനെ അടിസ്ഥാനമാക്കിയാകും."
-    )
-    uploaded = st.file_uploader("Paper file (PDF / TXT)", type=["pdf", "txt"])
-    paper_text = ""
+# -------------------- APP SETTINGS --------------------
+APP_TITLE = "My PSC"
+APP_VERSION = "v4.1"
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
-    if uploaded:
-        if uploaded.name.lower().endswith(".txt"):
-            paper_text = uploaded.getvalue().decode(
-                "utf-8", errors="replace"
-            )[:18000]
-        elif uploaded.name.lower().endswith(".pdf"):
-            try:
-                from pypdf import PdfReader
-                import io
-
-                pdf = PdfReader(io.BytesIO(uploaded.getvalue()))
-                paper_text = "\n".join(
-                    page.extract_text() or "" for page in pdf.pages
-                )[:18000]
-                if not paper_text.strip():
-                    st.warning(
-                        "PDF-ൽ നിന്ന് text ലഭിച്ചില്ല. Text-based PDF അല്ലെങ്കിൽ TXT upload ചെയ്യുക."
-                    )
-            except ImportError:
-                st.warning(
-                    "PDF വായിക്കാൻ `pypdf` ആവശ്യമുണ്ട്. requirements.txt-ൽ `pypdf` ചേർക്കുക."
-                )
-            except Exception as exc:
-                st.error(f"PDF വായിക്കാനായില്ല: {exc}")
-
-        if paper_text.strip():
-            if st.button("Analyze paper and create practice questions"):
-                with st.spinner("Paper വിശകലനം ചെയ്യുന്നു..."):
-                    result = ask_gemini(make_paper_prompt(paper_text))
-                if result:
-                    st.session_state.paper_result = result
-                    st.rerun()
-
-    paper_result = st.session_state.paper_result
-    if paper_result:
-        st.markdown("### Paper analysis")
-        st.write(paper_result.get("analysis", ""))
-        st.markdown("### New practice questions")
-        for i, question in enumerate(paper_result.get("questions", []), 1):
-            with st.expander(
-                f"Practice question {i}: {question.get('question', '')}"
-            ):
-                for key, value in question.get("options", {}).items():
-                    st.write(f"{key}. {value}")
-                st.write("**Answer:**", question.get("answer", ""))
-                st.write(question.get("explanation", ""))
-
-    st.caption(
-        "Pattern-based suggestions ഉറപ്പായ പ്രവചനങ്ങളല്ല. പഠനസഹായമായി മാത്രം ഉപയോഗിക്കുക."
-    )
-
-
-# ==================== PROGRESS TAB ====================
-with tab3:
-    st.subheader("Your practice progress")
-    history = st.session_state.history
-
-    if not history:
-        st.info("Progress കാണാൻ ചില ചോദ്യങ്ങൾക്ക് ഉത്തരം നൽകുക.")
-    else:
-        correct_count = sum(item["correct"] for item in history)
-        total_count = len(history)
-        average_time = round(
-            sum(item["seconds"] for item in history) / total_count, 1
-        )
-        st.metric("Correct answers", f"{correct_count}/{total_count}")
-        st.metric("Average time", f"{average_time} seconds")
-        st.markdown("### Attempts by subject")
-
-        for subject in sorted(set(item["topic"] for item in history)):
-            rows = [item for item in history if item["topic"] == subject]
-            subject_correct = sum(item["correct"] for item in rows)
-            st.write(f"**{subject}:** {subject_correct}/{len(rows)} correct")
-
-        with st.expander("View answer history"):
-            for number, item in enumerate(history, 1):
-                status = "Correct" if item["correct"] else "Incorrect"
-                st.write(
-                    f"{number}. {item['question']} — {status} "
-                    f"({item['seconds']} sec)"
-                )
-
-        if st.button("Clear this session's progress"):
-            st.session_state.history = []
-            st.rerun()
-
-
-# -------------------- FOOTER --------------------
-st.divider()
-st.caption(
-    "Take regular breaks during long study sessions. "
-    "Set screen brightness comfortably and rest your eyes."
+st.set_page_config(
+    page_title="My PSC",
+    page_icon="📘",
+    layout="centered",
+    initial_sidebar_state="collapsed",
 )
+
+
+# -------------------- LIGHT, READABLE STYLE --------------------
+st.markdown("""
+<style>
+:root { color-scheme: light; }
+.stApp {
+    background: #F5F7FA;
+    color: #202631;
+    font-family: Meera, 'Meera Inimai', sans-serif;
+}
+.block-container {
+    max-width: 760px;
+    padding: 1.1rem .9rem 3rem;
+}
+h1, h2, h3, p, li, label,
+[data-testid="stMarkdownContainer"] {
+    color: #202631 !important;
+}
+h1 { font-size: 1.7rem !important; line-height: 1.3; }
+h2 { font-size: 1.35rem !important; }
+div[data-testid="stMarkdownContainer"] { line-height: 1.7; }
+
+.stTextInput input,
+.stTextArea textarea,
+.stNumberInput input {
+    background: #FFFFFF !important;
+    color: #202631 !important;
+    border: 1px solid #C8CFD8 !important;
+    border-radius: 9px !important;
+}
+div[data-baseweb="select"] > div {
+    background: #FFFFFF !important;
+    color: #202631 !important;
+    border-color: #C8CFD8 !important;
+}
+div[role="listbox"],
+div[role="option"] {
+    background: #FFFFFF !important;
+    color: #202631 !important;
+}
+div[role="option"]:hover { background: #E8EEF8 !important; }
+.stRadio label {
+    padding: .45rem .25rem;
+    line-height: 1.55;
+    color: #202631 !important;
+}
+.stButton > button,
+.stFormSubmitButton > button {
+    width: 100%;
+    min-height: 48px;
+    border-radius: 11px;
+    font-size: 1rem;
+    white-space: normal;
+    background: #2457A7;
+    color: #FFFFFF;
+    border: 1px solid #2457A7;
+}
+.stButton > button:hover,
+.stFormSubmitButton > button:hover {
+    background: #194681;
+    color: #FFFFFF;
+    border-color: #194681;
+}
+div[data-testid="stAlert"] { border-radius: 12px; }
+div[data-testid="stExpander"] {
+    background: #FFFFFF;
+    border: 1px solid #D9DEE6;
+    border-radius: 10px;
+}
+hr { border-color: #D9DEE6; }
+.small-note { color: #5C6675; font-size: .9rem; }
+</style>
+""", unsafe_allow_html=True)
+
+st.title("📘 My PSC")
